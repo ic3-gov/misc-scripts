@@ -2219,6 +2219,15 @@ registerCommand(
     end
 )
 
+registerCommand(
+    {"antiafk"},
+    "antiafk",
+    "Anti afk",
+    function()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/ic3-gov/misc-scripts/refs/heads/main/%5Brscripts%5D%20Universal%20AntiAFK.lua"))()
+    end
+)
+
 
 registerCommand(
     {"goto", "tp"},
