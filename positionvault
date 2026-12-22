@@ -1,0 +1,755 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+for _, oldGui in ipairs(playerGui:GetChildren()) do
+    if oldGui.Name == "PositionVault" and oldGui:IsA("ScreenGui") then
+        local oldKill = oldGui:FindFirstChild("DevKill")
+        if oldKill and oldKill:IsA("BindableFunction") then
+            pcall(function() oldKill:Invoke() end)
+        end
+        if oldGui.Parent then oldGui:Destroy() end
+    end
+end
+
+local alive = true
+local externalConnections = {}
+local activeTweens = {}
+
+local function connectExternal(signal, callback)
+    local connection = signal:Connect(function(...)
+        if alive then callback(...) end
+    end)
+    table.insert(externalConnections, connection)
+    return connection
+end
+
+local function trackTween(anim)
+    activeTweens[anim] = true
+    anim.Completed:Once(function()
+        activeTweens[anim] = nil
+    end)
+    return anim
+end
+
+local C = {
+    window = Color3.fromRGB(18, 20, 24),
+    panel = Color3.fromRGB(25, 28, 34),
+    hover = Color3.fromRGB(43, 48, 57),
+    field = Color3.fromRGB(32, 36, 43),
+    stroke = Color3.fromRGB(49, 54, 63),
+    text = Color3.fromRGB(236, 239, 245),
+    muted = Color3.fromRGB(145, 153, 168),
+    accent = Color3.fromRGB(115, 168, 255),
+    accentDark = Color3.fromRGB(40, 66, 106),
+    danger = Color3.fromRGB(251, 133, 139),
+    unbound = Color3.fromRGB(255, 192, 94),
+    unboundDark = Color3.fromRGB(69, 47, 22),
+    unboundBorder = Color3.fromRGB(190, 128, 49),
+}
+
+local function new(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props or {}) do
+        obj[k] = v
+    end
+    obj.Parent = parent
+    return obj
+end
+
+local function corner(obj, radius)
+    local rounded = obj:FindFirstChildOfClass("UICorner")
+        or new("UICorner", {}, obj)
+    rounded.CornerRadius = UDim.new(0, radius or 10)
+end
+
+local function stroke(obj)
+    new("UIStroke", {Color = C.stroke, Thickness = 1, Transparency = 0.1}, obj)
+end
+
+local function tween(obj, duration, properties, style)
+    local anim = trackTween(TweenService:Create(
+        obj,
+        TweenInfo.new(duration, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        properties
+    ))
+    anim:Play()
+    return anim
+end
+
+local function frame(parent, size, position, color)
+    local f = new("Frame", {
+        Size = size, Position = position or UDim2.fromOffset(0, 0),
+        BackgroundColor3 = color or C.panel,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(f, 10)
+    return f
+end
+
+local function label(parent, text, size, position, fontSize, color, bold)
+    return new("TextLabel", {
+        Size = size, Position = position,
+        BackgroundTransparency = 1, Text = text,
+        TextSize = fontSize, TextColor3 = color or C.text,
+        Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+end
+
+local function button(parent, text, size, position, background, foreground)
+    local base = background or C.field
+    local b = new("TextButton", {
+        Size = size, Position = position, Text = text,
+        BackgroundColor3 = base, BorderSizePixel = 0,
+        AutoButtonColor = false, Font = Enum.Font.GothamMedium,
+        TextColor3 = foreground or C.text, TextSize = 12,
+    }, parent)
+    corner(b, 10)
+    local hoverTween
+    local function animate(color)
+        if hoverTween then hoverTween:Cancel() end
+        hoverTween = tween(b, 0.13, {BackgroundColor3 = color})
+    end
+    b.MouseEnter:Connect(function() animate(base:Lerp(C.text, 0.13)) end)
+    b.MouseLeave:Connect(function() animate(base) end)
+    return b
+end
+
+local function textbox(parent, placeholder, size, position)
+    local b = new("TextBox", {
+        Size = size, Position = position, BackgroundColor3 = C.field,
+        BorderSizePixel = 0, Text = "", PlaceholderText = placeholder,
+        PlaceholderColor3 = C.muted, TextColor3 = C.text,
+        TextSize = 13, Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+    corner(b, 10)
+    new("UIPadding", {PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11)}, b)
+    return b
+end
+
+local gui = new("ScreenGui", {
+    Name = "PositionVault", ResetOnSpawn = false,
+    IgnoreGuiInset = true, DisplayOrder = 20,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, playerGui)
+
+local captureShield = new("TextButton", {
+    Name = "CaptureShield", Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
+    Active = true, Visible = false, ZIndex = 20,
+}, gui)
+
+local WIDTH, HEIGHT, COLLAPSED = 468, 480, 56
+local window = frame(gui, UDim2.fromOffset(WIDTH, HEIGHT),
+    UDim2.fromOffset(0, 0), C.window)
+window.Name = "Window"
+window.ClipsDescendants = true
+corner(window, 16)
+stroke(window)
+local scale = new("UIScale", {Scale = 1}, window)
+
+local top = frame(window, UDim2.new(1, 0, 0, 56), nil, C.panel)
+top.Active = true
+corner(top, 16)
+local mark = frame(top, UDim2.fromOffset(4, 26), UDim2.fromOffset(14, 15), C.accent)
+corner(mark, 2)
+label(top, "Position Vault", UDim2.fromOffset(230, 22), UDim2.fromOffset(28, 8), 17, C.text, true)
+label(top, "SESSION WAYPOINTS", UDim2.fromOffset(230, 16), UDim2.fromOffset(28, 31), 10, C.muted)
+local minimize = button(top, "-", UDim2.fromOffset(34, 30), UDim2.fromOffset(WIDTH - 48, 13))
+minimize.TextSize = 19
+
+local body = frame(window, UDim2.fromOffset(WIDTH, HEIGHT - 56), UDim2.fromOffset(0, 56), C.window)
+corner(body, 16)
+local tabs = frame(body, UDim2.fromOffset(440, 38), UDim2.fromOffset(14, 12), C.panel)
+corner(tabs, 12)
+local indicator = frame(tabs, UDim2.fromOffset(214, 30), UDim2.fromOffset(4, 4), C.accentDark)
+corner(indicator, 10)
+local positionsTab = button(tabs, "Saved positions", UDim2.fromOffset(214, 30), UDim2.fromOffset(4, 4))
+local settingsTab = button(tabs, "Settings", UDim2.fromOffset(214, 30), UDim2.fromOffset(222, 4))
+positionsTab.BackgroundTransparency = 1
+settingsTab.BackgroundTransparency = 1
+positionsTab.TextColor3 = C.accent
+settingsTab.TextColor3 = C.muted
+
+local pages = frame(body, UDim2.fromOffset(440, 312), UDim2.fromOffset(14, 62), C.window)
+pages.ClipsDescendants = true
+local positions = frame(pages, UDim2.fromScale(1, 1), nil, C.window)
+local settings = frame(pages, UDim2.fromScale(1, 1), UDim2.fromOffset(440, 0), C.window)
+
+local nameBox = textbox(positions, "Position name (optional)", UDim2.fromOffset(316, 36), UDim2.fromOffset(0, 0))
+local add = button(positions, "+  Save position", UDim2.fromOffset(116, 36), UDim2.fromOffset(324, 0), C.accentDark, C.accent)
+local countLabel = label(positions, "SAVED POSITIONS  /  0", UDim2.fromOffset(440, 22), UDim2.fromOffset(0, 47), 11, C.muted, true)
+local list = new("ScrollingFrame", {
+    Size = UDim2.fromOffset(440, 237), Position = UDim2.fromOffset(0, 75),
+    BackgroundTransparency = 1, BorderSizePixel = 0,
+    CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollBarThickness = 3, ScrollBarImageColor3 = C.muted,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+}, positions)
+
+local rows = new("UIListLayout", {
+    SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 7),
+}, list)
+new("UIPadding", {PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 4)}, list)
+
+local empty = frame(list, UDim2.new(1, -2, 0, 92), nil, C.panel)
+corner(empty, 12)
+local emptyTitle = label(empty, "No saved positions", UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 19), 14, C.text, true)
+emptyTitle.TextXAlignment = Enum.TextXAlignment.Center
+local emptyText = label(empty, "Save your current location to get started.", UDim2.new(1, -20, 0, 20), UDim2.fromOffset(10, 43), 12, C.muted)
+emptyText.TextXAlignment = Enum.TextXAlignment.Center
+
+local footer = frame(body, UDim2.fromOffset(440, 35), UDim2.fromOffset(14, 382), C.panel)
+corner(footer, 10)
+local dot = frame(footer, UDim2.fromOffset(7, 7), UDim2.fromOffset(12, 14), C.accent)
+corner(dot, 4)
+local status = label(footer, "Ready", UDim2.fromOffset(410, 35), UDim2.fromOffset(26, 0), 11, C.muted)
+local function notify(message, errorState)
+    if not alive then return end
+    status.Text = message
+    local color = errorState and C.danger or C.accent
+    tween(dot, 0.15, {BackgroundColor3 = color})
+    status.TextColor3 = errorState and C.danger or C.muted
+end
+
+local entries = {}
+local serial = 0
+local hideKey = Enum.KeyCode.RightShift
+local dragEnabled = true
+local tweenTeleport = true
+local speed = 90
+local capture
+local captureMouseRelease
+local movement
+local minimized = false
+local sizeTween
+local tabTweens = {}
+local dragTween
+
+local function settingRow(y, title, subtitle)
+    local row = frame(settings, UDim2.fromOffset(440, 69), UDim2.fromOffset(0, y), C.panel)
+    corner(row, 12)
+    label(row, title, UDim2.fromOffset(255, 22), UDim2.fromOffset(12, 8), 13, C.text, true)
+    label(row, subtitle, UDim2.fromOffset(255, 20), UDim2.fromOffset(12, 31), 11, C.muted)
+    return row
+end
+
+local keyRow = settingRow(0, "Visibility keybind", "Hide or show the entire window")
+local hideButton = button(keyRow, "RightShift", UDim2.fromOffset(144, 34), UDim2.fromOffset(284, 17))
+local dragRow = settingRow(78, "Window dragging", "Move the window using its header")
+local dragButton = button(dragRow, "Enabled", UDim2.fromOffset(144, 34), UDim2.fromOffset(284, 17), C.accentDark, C.accent)
+local modeRow = settingRow(156, "Teleport mode", "Choose smooth or instant movement")
+local modeButton = button(modeRow, "Tween", UDim2.fromOffset(144, 34), UDim2.fromOffset(284, 17), C.accentDark, C.accent)
+local speedRow = settingRow(234, "Tween speed", "Studs per second (tween mode only)")
+local speedBox = textbox(speedRow, "90", UDim2.fromOffset(84, 34), UDim2.fromOffset(284, 17))
+speedBox.Text = tostring(speed)
+local speedApply = button(speedRow, "Set", UDim2.fromOffset(52, 34), UDim2.fromOffset(376, 17), C.accentDark, C.accent)
+
+local function keyName(key)
+    if key == nil then return "No keybind" end
+    local name = key.Name
+    if name == "MouseButton1" then return "Mouse 1" end
+    if name == "MouseButton2" then return "Mouse 2" end
+    if name == "MouseButton3" then return "Mouse 3" end
+    return name
+end
+
+local function inputKey(input)
+    if input.KeyCode ~= Enum.KeyCode.Unknown then
+        return input.KeyCode
+    end
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseButton1
+        or kind == Enum.UserInputType.MouseButton2
+        or kind == Enum.UserInputType.MouseButton3 then
+        return kind
+    end
+    return nil
+end
+
+local function keybindButton(row)
+    local b = new("TextButton", {
+        Size = UDim2.fromOffset(98, 40),
+        Position = UDim2.fromOffset(241, 8),
+        BackgroundColor3 = C.unboundDark,
+        BorderSizePixel = 0, Text = "", AutoButtonColor = false,
+    }, row)
+    corner(b, 10)
+    local outline = new("UIStroke", {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Color = C.unboundBorder, Thickness = 1.5,
+    }, b)
+    local primary = label(b, "NO KEYBIND", UDim2.new(1, -6, 0, 15),
+        UDim2.fromOffset(3, 5), 11, C.unbound, true)
+    primary.TextXAlignment = Enum.TextXAlignment.Center
+    local secondary = label(b, "+ Assign key", UDim2.new(1, -6, 0, 14),
+        UDim2.fromOffset(3, 21), 10, C.unbound)
+    secondary.TextXAlignment = Enum.TextXAlignment.Center
+
+    local mode, displayedKey = "unbound", nil
+    local hovered = false
+    local animation, borderAnimation
+
+    local function paint()
+        if not alive then return end
+        local unbound = mode == "unbound"
+        local base = unbound and C.unboundDark or C.accentDark
+        local foreground = unbound and C.unbound or C.accent
+        local border = unbound and C.unboundBorder or C.accent
+        if animation then animation:Cancel() end
+        if borderAnimation then borderAnimation:Cancel() end
+        animation = tween(b, 0.15, {
+            BackgroundColor3 = hovered and base:Lerp(C.text, 0.14) or base,
+        })
+        borderAnimation = tween(outline, 0.15, {
+            Color = hovered and border:Lerp(C.text, 0.2) or border,
+            Thickness = mode == "listening" and 2 or 1.5,
+        })
+        primary.TextColor3 = foreground
+        secondary.TextColor3 = foreground
+    end
+
+    local function setState(nextMode, key)
+        if mode == nextMode and displayedKey == key then return end
+        mode, displayedKey = nextMode, key
+        if mode == "unbound" then
+            primary.Text = "NO KEYBIND"
+            secondary.Text = "+ Assign key"
+        elseif mode == "listening" then
+            primary.Text = "PRESS KEY"
+            secondary.Text = "Listening..."
+        else
+            primary.Text = keyName(key)
+            secondary.Text = "Change key"
+        end
+        paint()
+    end
+
+    b.MouseEnter:Connect(function()
+        hovered = true
+        paint()
+    end)
+    b.MouseLeave:Connect(function()
+        hovered = false
+        paint()
+    end)
+    return b, setState
+end
+
+local function refreshBindings()
+    hideButton.Text = keyName(hideKey)
+    for _, e in ipairs(entries) do
+        e.setBindState(e.key and "assigned" or "unbound", e.key)
+        e.clear.TextColor3 = e.key and C.muted or C.stroke
+    end
+end
+
+local function endCapture()
+    capture = nil
+    captureShield.Visible = captureMouseRelease ~= nil
+    refreshBindings()
+end
+
+local function startCapture(owner, bindButton)
+    endCapture()
+    local current = {owner = owner, button = bindButton}
+    capture = current
+    captureShield.Visible = true
+    if owner == "visibility" then
+        bindButton.Text = "Press key..."
+    else
+        owner.setBindState("listening")
+    end
+    notify("Press a keyboard key or mouse button within 10 seconds.")
+    task.delay(10, function()
+        if alive and capture == current then
+            endCapture()
+            notify("Keybind capture cancelled.")
+        end
+    end)
+end
+
+local function assignKey(owner, key)
+    if owner ~= "visibility" and key == hideKey then
+        notify("That key is already used to hide the UI.", true)
+        return false
+    end
+    for _, e in ipairs(entries) do
+        if e ~= owner and e.key == key then
+            notify("That key is already bound to " .. e.name .. ".", true)
+            return false
+        end
+    end
+    if owner == "visibility" then
+        hideKey = key
+    else
+        owner.key = key
+    end
+    notify("Assigned " .. keyName(key) .. ".")
+    return true
+end
+
+hideButton.Activated:Connect(function() startCapture("visibility", hideButton) end)
+dragButton.Activated:Connect(function()
+    dragEnabled = not dragEnabled
+    dragButton.Text = dragEnabled and "Enabled" or "Disabled"
+    dragButton.TextColor3 = dragEnabled and C.accent or C.muted
+    notify(dragEnabled and "Window dragging enabled." or "Window dragging disabled.")
+end)
+
+modeButton.Activated:Connect(function()
+    if not alive then return end
+    tweenTeleport = not tweenTeleport
+    modeButton.Text = tweenTeleport and "Tween" or "Instant"
+    notify(tweenTeleport and "Tween teleport enabled for the next trip." or "Instant teleport enabled for the next trip.")
+end)
+
+local function applySpeed()
+    local value = tonumber(speedBox.Text)
+    if not value or value ~= value then
+        speedBox.Text = tostring(speed)
+        notify("Enter a speed from 5 to 1000.", true)
+        return
+    end
+    speed = math.floor(math.clamp(value, 5, 1000) + 0.5)
+    speedBox.Text = tostring(speed)
+    notify("Tween speed set to " .. speed .. " studs/s.")
+end
+speedApply.Activated:Connect(applySpeed)
+speedBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then applySpeed() end
+end)
+
+local function rootPart()
+    local character = player.Character
+    if not character then return nil end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return nil end
+    return character:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopMovement()
+    if movement then
+        local active = movement
+        movement = nil
+        active:Cancel()
+    end
+end
+
+local function travel(entry)
+    if not alive then return end
+    local root = rootPart()
+    if not root then
+        notify("Your character is unavailable.", true)
+        return
+    end
+    stopMovement()
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+
+    if not tweenTeleport then
+        root.CFrame = entry.cframe
+        notify("Teleported to " .. entry.name .. ".")
+        return
+    end
+
+    local distance = (entry.cframe.Position - root.Position).Magnitude
+    local duration = math.max(distance / speed, 0.15)
+    notify("Moving to " .. entry.name .. "...")
+    local anim = trackTween(TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+        CFrame = entry.cframe,
+    }))
+    movement = anim
+    anim.Completed:Once(function(state)
+        if not alive or movement ~= anim then return end
+        movement = nil
+        if state == Enum.PlaybackState.Completed and root.Parent then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            notify("Arrived at " .. entry.name .. ".")
+        end
+    end)
+    anim:Play()
+end
+
+connectExternal(player.CharacterRemoving, function()
+    stopMovement()
+    notify("Movement cancelled. Your saved positions are still available.")
+end)
+
+local function updateCount()
+    countLabel.Text = "SAVED POSITIONS  /  " .. #entries
+    empty.Visible = #entries == 0
+end
+
+local function removeEntry(entry)
+    if capture and capture.owner == entry then endCapture() end
+    for i, e in ipairs(entries) do
+        if e == entry then
+            table.remove(entries, i)
+            break
+        end
+    end
+    entry.row:Destroy()
+    updateCount()
+    notify("Deleted " .. entry.name .. ".")
+end
+
+local function addPosition()
+    local root = rootPart()
+    if not root then
+        notify("Spawn your character before saving.", true)
+        return
+    end
+    serial += 1
+    local name = nameBox.Text:match("^%s*(.-)%s*$") or ""
+    if name == "" then name = "Position " .. serial end
+    local limit = utf8.offset(name, 81)
+    if limit then name = string.sub(name, 1, limit - 1) end
+    local e = {name = name, cframe = root.CFrame, key = nil}
+    local row = frame(list, UDim2.new(1, -2, 0, 57), nil, C.panel)
+    row.LayoutOrder = serial
+    corner(row, 12)
+    e.row = row
+    local p = e.cframe.Position
+    label(row, name, UDim2.fromOffset(176, 22), UDim2.fromOffset(11, 6), 13, C.text, true)
+    label(row, string.format("%.0f, %.0f, %.0f", p.X, p.Y, p.Z), UDim2.fromOffset(176, 18), UDim2.fromOffset(11, 29), 11, C.muted)
+    local go = button(row, "Go", UDim2.fromOffset(50, 32), UDim2.fromOffset(185, 12), C.accentDark, C.accent)
+    e.bind, e.setBindState = keybindButton(row)
+    e.clear = button(row, "x", UDim2.fromOffset(30, 32), UDim2.fromOffset(345, 12), C.field, C.stroke)
+    local delete = button(row, "Del", UDim2.fromOffset(45, 32), UDim2.fromOffset(381, 12), C.field, C.danger)
+    table.insert(entries, e)
+    go.Activated:Connect(function() travel(e) end)
+    e.bind.Activated:Connect(function() startCapture(e, e.bind) end)
+    e.clear.Activated:Connect(function()
+        endCapture()
+        e.key = nil
+        refreshBindings()
+        notify("Keybind cleared for " .. e.name .. ".")
+    end)
+    delete.Activated:Connect(function() removeEntry(e) end)
+    nameBox.Text = ""
+    updateCount()
+    notify("Saved " .. name .. ".")
+end
+add.Activated:Connect(addPosition)
+nameBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then addPosition() end
+end)
+
+local function selectTab(isSettings)
+    for _, anim in ipairs(tabTweens) do anim:Cancel() end
+    table.clear(tabTweens)
+    if capture then endCapture() end
+    table.insert(tabTweens, tween(indicator, 0.2, {
+        Position = UDim2.fromOffset(isSettings and 222 or 4, 4),
+    }))
+    table.insert(tabTweens, tween(positions, 0.2, {
+        Position = UDim2.fromOffset(isSettings and -440 or 0, 0),
+    }))
+    table.insert(tabTweens, tween(settings, 0.2, {
+        Position = UDim2.fromOffset(isSettings and 0 or 440, 0),
+    }))
+    table.insert(tabTweens, tween(positionsTab, 0.2, {TextColor3 = isSettings and C.muted or C.accent}))
+    table.insert(tabTweens, tween(settingsTab, 0.2, {TextColor3 = isSettings and C.accent or C.muted}))
+end
+positionsTab.Activated:Connect(function() selectTab(false) end)
+settingsTab.Activated:Connect(function() selectTab(true) end)
+
+local function viewportSize()
+    local camera = workspace.CurrentCamera
+    return camera and camera.ViewportSize or Vector2.new(1280, 720)
+end
+
+local function clampPosition(pos, height)
+    local view = viewportSize()
+    local s = scale.Scale
+    return Vector2.new(
+        math.clamp(pos.X, 4, math.max(4, view.X - WIDTH * s - 4)),
+        math.clamp(pos.Y, 4, math.max(4, view.Y - height * s - 4))
+    )
+end
+
+local function place(pos)
+    window.Position = UDim2.fromOffset(pos.X, pos.Y)
+end
+
+local function fitWindow(center)
+    local view = viewportSize()
+    scale.Scale = math.max(0.1, math.min(1, (view.X - 16) / WIDTH, (view.Y - 16) / HEIGHT))
+    local height = minimized and COLLAPSED or HEIGHT
+    local desired = center and Vector2.new((view.X - WIDTH * scale.Scale) / 2, (view.Y - height * scale.Scale) / 2)
+        or Vector2.new(window.Position.X.Offset, window.Position.Y.Offset)
+    if dragTween then dragTween:Cancel() end
+    place(clampPosition(desired, height))
+end
+fitWindow(true)
+local viewportConnection
+local function connectCamera()
+    if viewportConnection then viewportConnection:Disconnect() end
+    local camera = workspace.CurrentCamera
+    if camera then
+        viewportConnection = connectExternal(camera:GetPropertyChangedSignal("ViewportSize"), function() fitWindow(false) end)
+    end
+    fitWindow(false)
+end
+connectExternal(workspace:GetPropertyChangedSignal("CurrentCamera"), connectCamera)
+connectCamera()
+
+minimize.Activated:Connect(function()
+    if capture then endCapture() end
+    minimized = not minimized
+    minimize.Text = minimized and "+" or "-"
+    if sizeTween then sizeTween:Cancel() end
+    if not minimized then body.Visible = true end
+    local height = minimized and COLLAPSED or HEIGHT
+    local target = clampPosition(Vector2.new(window.Position.X.Offset, window.Position.Y.Offset), height)
+    if dragTween then dragTween:Cancel() end
+    dragTween = tween(window, 0.22, {Position = UDim2.fromOffset(target.X, target.Y)})
+    sizeTween = tween(window, 0.22, {Size = UDim2.fromOffset(WIDTH, height)})
+    local active = sizeTween
+    active.Completed:Once(function(state)
+        if alive and sizeTween == active and state == Enum.PlaybackState.Completed then
+            body.Visible = not minimized
+        end
+    end)
+end)
+
+local dragging = false
+local dragStart, startPos, touchInput
+top.InputBegan:Connect(function(input)
+    if not dragEnabled or capture then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1
+        and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local pos = input.Position
+    local mPos, mSize = minimize.AbsolutePosition, minimize.AbsoluteSize
+    if pos.X >= mPos.X and pos.X <= mPos.X + mSize.X
+        and pos.Y >= mPos.Y and pos.Y <= mPos.Y + mSize.Y then return end
+    dragging = true
+    dragStart = Vector2.new(pos.X, pos.Y)
+    startPos = Vector2.new(window.Position.X.Offset, window.Position.Y.Offset)
+    touchInput = input.UserInputType == Enum.UserInputType.Touch and input or nil
+end)
+
+connectExternal(UserInputService.InputChanged, function(input)
+    if not dragging or not dragEnabled then return end
+    if touchInput then
+        if input ~= touchInput then return end
+    elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+        return
+    end
+    local pos = Vector2.new(input.Position.X, input.Position.Y)
+    local target = clampPosition(startPos + pos - dragStart, minimized and COLLAPSED or HEIGHT)
+    if dragTween then dragTween:Cancel() end
+    dragTween = tween(window, 0.075, {Position = UDim2.fromOffset(target.X, target.Y)})
+end)
+
+connectExternal(UserInputService.InputEnded, function(input)
+    if input.UserInputType == captureMouseRelease then
+        captureMouseRelease = nil
+        captureShield.Visible = capture ~= nil
+    end
+    if input == touchInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+        touchInput = nil
+    end
+end)
+
+connectExternal(UserInputService.WindowFocusReleased, function()
+    dragging = false
+    touchInput = nil
+    captureMouseRelease = nil
+    if capture then endCapture() end
+    captureShield.Visible = false
+end)
+
+local function overWindow(input)
+    local kind = input.UserInputType
+    if not gui.Enabled or (kind ~= Enum.UserInputType.MouseButton1
+        and kind ~= Enum.UserInputType.MouseButton2
+        and kind ~= Enum.UserInputType.MouseButton3) then return false end
+    local pos, size = window.AbsolutePosition, window.AbsoluteSize
+    return input.Position.X >= pos.X and input.Position.X <= pos.X + size.X
+        and input.Position.Y >= pos.Y and input.Position.Y <= pos.Y + size.Y
+end
+
+connectExternal(UserInputService.InputBegan, function(input, processed)
+    local key = inputKey(input)
+    if not key then return end
+    if capture then
+        local owner = capture.owner
+        if assignKey(owner, key) then
+            if key == Enum.UserInputType.MouseButton1
+                or key == Enum.UserInputType.MouseButton2
+                or key == Enum.UserInputType.MouseButton3 then
+                captureMouseRelease = key
+            end
+            endCapture()
+        end
+        return
+    end
+    if UserInputService:GetFocusedTextBox() or overWindow(input) then return end
+    if processed then return end
+    if key == hideKey then
+        gui.Enabled = not gui.Enabled
+        dragging = false
+        return
+    end
+    for _, e in ipairs(entries) do
+        if e.key == key then
+            travel(e)
+            break
+        end
+    end
+end)
+
+refreshBindings()
+updateCount()
+
+local function cleanup(destroyGui)
+    if not alive then return true end
+    alive = false
+    capture = nil
+    captureMouseRelease = nil
+    dragging = false
+
+    for _, connection in ipairs(externalConnections) do
+        connection:Disconnect()
+    end
+    table.clear(externalConnections)
+
+    stopMovement()
+    local pending = {}
+    for animation in pairs(activeTweens) do
+        table.insert(pending, animation)
+    end
+    for _, animation in ipairs(pending) do
+        animation:Cancel()
+    end
+    table.clear(activeTweens)
+    table.clear(entries)
+
+    if destroyGui and gui.Parent then gui:Destroy() end
+    return true
+end
+
+gui.Destroying:Connect(function()
+    cleanup(false)
+end)
+
+local devKill = Instance.new("BindableFunction")
+devKill.Name = "DevKill"
+devKill.OnInvoke = function()
+    cleanup(false)
+    task.defer(function()
+        if gui.Parent then gui:Destroy() end
+    end)
+    return true
+end
+devKill.Parent = gui
