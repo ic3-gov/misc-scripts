@@ -2228,6 +2228,15 @@ registerCommand(
     end
 )
 
+registerCommand(
+    {"positionvault"},
+    "pvault",
+    "Position Vault Script",
+    function()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/ic3-gov/misc-scripts/refs/heads/main/positionvault"))()
+    end
+)
+
 
 registerCommand(
     {"goto", "tp"},
